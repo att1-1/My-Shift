@@ -8,12 +8,14 @@ public sealed class BookingStore
     // Each update reads the last committed file while holding this process-wide lock.
     private static readonly object Gate = new();
     private readonly Dictionary<(string ProgramId, string DepartureId), int> initialPlaces;
+    private readonly Dictionary<string, Recipient> recipients;
     private readonly string filePath;
     private IReadOnlyList<Booking> bookings;
 
     public BookingStore(IReadOnlyList<BenefitProgram> programs, string filePath)
     {
         this.filePath = Path.GetFullPath(filePath);
+        recipients = programs.ToDictionary(p => p.Id, p => p.Recipient);
         initialPlaces = new();
         foreach (var program in programs)
             foreach (var departure in program.Departures)
@@ -37,6 +39,16 @@ public sealed class BookingStore
         }
     }
 
+    // Older files only contain the program and departure IDs. The catalog
+    // supplies the recipient for existing bookings as well as new ones.
+    private bool IsActiveFor(Booking booking, Recipient recipient) =>
+        !booking.Cancelled && recipients.TryGetValue(booking.ProgramId, out var owner) && owner == recipient;
+
+    public bool HasActiveBooking(Recipient recipient)
+    {
+        lock (Gate) return bookings.Any(b => IsActiveFor(b, recipient));
+    }
+
     public Booking Reserve(string programId, string departureId)
     {
         lock (Gate)
@@ -46,6 +58,11 @@ public sealed class BookingStore
             bookings = current.AsReadOnly();
             if (current.Any(b => IsActiveFor(b, programId, departureId)))
                 throw new InvalidOperationException("Вы уже записаны на этот заезд.");
+            var recipient = recipients[programId];
+            if (current.Any(b => IsActiveFor(b, recipient)))
+                throw new InvalidOperationException(recipient == Recipient.Child
+                    ? "У ребенка уже есть бронь. Отмените ее в разделе «Мои заявки», чтобы выбрать другую поездку."
+                    : "У вас уже есть бронь для себя. Отмените ее в разделе «Мои заявки», чтобы выбрать другую поездку.");
             if (available <= 0)
                 throw new InvalidOperationException("На этот заезд больше нет свободных мест.");
 

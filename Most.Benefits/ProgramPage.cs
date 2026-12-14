@@ -23,7 +23,10 @@ internal sealed class ProgramPage : ContentPage
         base.OnAppearing();
         model.Refresh();
         var program = model.Program;
-        var dates = Ui.Stack(4, Ui.Text("Выберите заезд", 19, Ui.Ink, true));
+        bool taken = state.HasBooking(program.Recipient);
+        string label = !taken ? "Выберите заезд" : program.Recipient == Recipient.Child
+            ? "У ребенка уже есть бронь" : "У вас уже есть бронь";
+        var dates = Ui.Stack(4, Ui.Text(label, 19, Ui.Ink, true));
         foreach (var option in model.Options)
         {
             string caption = option.Booked ? "Уже забронировано" : option.Availability;
@@ -51,6 +54,12 @@ internal sealed class ProgramPage : ContentPage
                 Ui.Field("Что входит", program.Included),
                 Ui.Field("Доплата участника", BenefitsState.Money(program.Fee)))),
             Ui.Panel(dates));
+        if (taken)
+        {
+            Content = Ui.WithFooter(Ui.Scroll(body),
+                Ui.Footer(Ui.Action("Мои заявки", "show-bookings", home.ShowBookingsAsync)));
+            return;
+        }
         var next = Ui.Action("Перейти к подтверждению", "continue-booking", ContinueAsync);
         next.SetBinding(IsEnabledProperty, static (ProgramViewModel vm) => vm.CanContinue);
         var stateGroup = new VisualStateGroup { Name = "CommonStates" };

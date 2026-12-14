@@ -65,36 +65,121 @@ internal sealed class HomePage : ContentPage
 
     private View Catalog()
     {
-        var body = Ui.Stack(12, Ui.Stack(4, Ui.Text("ООО «ЗМК Мост» · Учебный каталог", 13, Ui.Muted),
-            Ui.Heading("Программы"), Ui.Text("Демопрофиль · Алексей Соколов", 14, Ui.Muted)));
-        foreach (var program in state!.Programs)
+        var body = Ui.Stack(12,
+            Ui.Stack(3, Ui.Heading("Программы"),
+                Ui.Text("Можно выбрать одну поездку для себя и одну для ребенка.", 15, Ui.Muted)));
+        foreach (var recipient in new[] { Recipient.Employee, Recipient.Child })
         {
-            var image = new Image
+            bool taken = state!.HasBooking(recipient);
+            var heading = new Grid
             {
-                Source = $"{program.Id}.png", Aspect = Aspect.AspectFill,
-                HeightRequest = 84, VerticalOptions = LayoutOptions.Start
+                ColumnDefinitions = [new(GridLength.Star), new(GridLength.Auto)],
+                ColumnSpacing = 8, Margin = new Thickness(0, 5, 0, 0)
             };
-            var summary = Ui.Stack(4, Ui.Text(program.Category, 13, Ui.Forest, true),
-                Ui.Text(program.Name, 20, Ui.Ink, true),
-                Ui.Text($"Доплата · {BenefitsState.Money(program.Fee)}", 14, Ui.Muted));
-            var row = new Grid
-            {
-                ColumnDefinitions = [new(new GridLength(83)), new(GridLength.Star)],
-                ColumnSpacing = 12, MinimumHeightRequest = 80
-            };
-            row.Add(image);
-            row.Add(summary, 1, 0);
-            body.Add(Ui.Panel(Ui.Stack(8, row,
-                Ui.Action("Открыть программу", $"open-{program.Id}", () =>
-                    Navigation.PushAsync(new ProgramPage(state, program, this)), true))));
+            heading.Add(Ui.Text(recipient == Recipient.Child ? "Для ребенка" : "Для себя", 20, Ui.Ink, true));
+            var status = Ui.Text(taken ? "Бронь оформлена" : "Можно выбрать", 14,
+                taken ? Ui.Muted : Ui.Forest, true);
+            status.VerticalOptions = LayoutOptions.Center;
+            heading.Add(status, 1, 0);
+            body.Add(heading);
+            foreach (var program in state.Programs.Where(p => p.Recipient == recipient))
+                body.Add(ProgramCard(program, taken));
         }
         return body;
+    }
+
+    private View ProgramCard(BenefitProgram program, bool taken)
+    {
+        var image = new Image
+        {
+            Source = program.Id == "sport" ? "ski.png" : $"{program.Id}.png",
+            Aspect = Aspect.AspectFill, HeightRequest = 64, WidthRequest = 64,
+            VerticalOptions = LayoutOptions.Center
+        };
+        var summary = Ui.Stack(4,
+            Ui.Text(program.Name, 18, Ui.Ink, true),
+            Ui.Text($"Доплата · {BenefitsState.Money(program.Fee)}", 14, Ui.Muted));
+        summary.VerticalOptions = LayoutOptions.Center;
+        var open = Ui.Action(taken ? "Закрыто" : "Выбрать", $"open-{program.Id}",
+            () => OpenProgramAsync(program), true);
+        open.VerticalOptions = LayoutOptions.Center;
+        open.FontSize = 14;
+        if (taken)
+        {
+            open.BackgroundColor = Ui.Paper;
+            open.TextColor = Ui.Muted;
+        }
+        SemanticProperties.SetHint(open, taken ? "Узнать, почему запись закрыта" : program.Name);
+        var row = new Grid
+        {
+            ColumnDefinitions = [new(new GridLength(64)), new(GridLength.Star), new(GridLength.Auto)],
+            ColumnSpacing = 12
+        };
+        row.Add(image);
+        row.Add(summary, 1, 0);
+        row.Add(open, 2, 0);
+        var card = Ui.Panel(row);
+        card.Padding = new Thickness(12, 10);
+        var tap = new TapGestureRecognizer();
+        tap.Tapped += async (_, _) => await OpenProgramAsync(program);
+        card.GestureRecognizers.Add(tap);
+        return card;
+    }
+
+    private bool opening;
+    private async Task OpenProgramAsync(BenefitProgram program)
+    {
+        if (opening || state is null || Navigation.NavigationStack.LastOrDefault() != this) return;
+        opening = true;
+        try
+        {
+            if (state.HasBooking(program.Recipient))
+            {
+                bool child = program.Recipient == Recipient.Child;
+                var title = child ? "У ребенка уже есть бронь" : "У вас уже есть бронь";
+                var message = child
+                    ? "Для ребенка можно выбрать одну поездку. Чтобы выбрать другую, отмените текущую бронь в разделе «Мои заявки». На вашу поездку это не повлияет."
+                    : "Для себя можно выбрать одну поездку. Чтобы выбрать другую, отмените текущую бронь в разделе «Мои заявки». На бронь ребенка это не повлияет.";
+                var action = await ExplainLimitAsync(title, message);
+                if (action is null) return;
+                if (action == LimitAction.Bookings)
+                {
+                    showingBookings = true;
+                    Render();
+                    return;
+                }
+            }
+            await Navigation.PushAsync(new ProgramPage(state, program, this));
+        }
+        finally { opening = false; }
+    }
+
+    private enum LimitAction { Bookings, Conditions }
+
+    // DisplayAlert treats a tap outside the dialog and the second button alike.
+    // Back and outside taps should leave the employee in the catalog.
+    private static Task<LimitAction?> ExplainLimitAsync(string title, string message)
+    {
+        if (Platform.CurrentActivity is not { } activity)
+            return Task.FromResult<LimitAction?>(null);
+
+        var choice = new TaskCompletionSource<LimitAction?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var builder = new AndroidX.AppCompat.App.AlertDialog.Builder(activity);
+        builder.SetTitle(title);
+        builder.SetMessage(message);
+        builder.SetPositiveButton("Мои заявки", (_, _) => choice.TrySetResult(LimitAction.Bookings));
+        builder.SetNegativeButton("Условия поездки", (_, _) => choice.TrySetResult(LimitAction.Conditions));
+        var dialog = builder.Create();
+        dialog.DismissEvent += (_, _) => choice.TrySetResult(null);
+        dialog.Show();
+        return choice.Task;
     }
 
     private View Bookings()
     {
         var list = Ui.Stack(14, Ui.Heading("Мои заявки"));
-        var bookings = state!.Reservations().ToList();
+        var bookings = state!.Reservations().OrderBy(item => item.Booking.Cancelled)
+            .ThenBy(item => item.Booking.Cancelled ? null : item.Program?.Recipient).ToList();
         if (bookings.Count == 0)
         {
             list.Add(Ui.Panel(Ui.Stack(8, Ui.Text("Пока нет заявок", 21, Ui.Ink, true),

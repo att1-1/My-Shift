@@ -1,4 +1,9 @@
+using System.Text.Json.Serialization;
+
 namespace Most.Benefits.Core;
+
+[JsonConverter(typeof(JsonStringEnumConverter<Recipient>))]
+public enum Recipient { Employee, Child }
 
 public sealed record BenefitProgram(
     string Id,
@@ -8,6 +13,7 @@ public sealed record BenefitProgram(
     string Audience,
     string Description,
     string Included,
+    [property: JsonRequired] Recipient Recipient,
     string Participant,
     int Fee,
     List<Departure> Departures);

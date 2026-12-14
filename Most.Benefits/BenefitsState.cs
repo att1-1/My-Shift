@@ -25,10 +25,13 @@ internal sealed class BenefitsState(IReadOnlyList<BenefitProgram> programs, Book
 
     public static string Money(int rubles) => $"{rubles.ToString("N0", Russian)} ₽";
 
+    public bool HasBooking(Recipient recipient) => store.HasActiveBooking(recipient);
+
     public DepartureOption Describe(BenefitProgram program, Departure departure)
     {
         var booked = store.Bookings.Any(b => !b.Cancelled && b.ProgramId == program.Id && b.DepartureId == departure.Id);
-        return new DepartureOption(departure, store.Remaining(program.Id, departure.Id), booked);
+        return new DepartureOption(departure, store.Remaining(program.Id, departure.Id), booked,
+            HasBooking(program.Recipient));
     }
 
     public IEnumerable<BookingItem> Reservations()
@@ -51,9 +54,9 @@ internal sealed record BookingItem(Booking Booking, BenefitProgram? Program, Dep
     public string Dates => Departure?.Dates ?? "Заезд снят с публикации";
 }
 
-internal sealed record DepartureOption(Departure Departure, int Remaining, bool Booked)
+internal sealed record DepartureOption(Departure Departure, int Remaining, bool Booked, bool LimitReached)
 {
-    public bool CanReserve => Remaining > 0 && !Booked;
+    public bool CanReserve => Remaining > 0 && !Booked && !LimitReached;
     public string Availability => Remaining switch
     {
         0 => "Мест нет",

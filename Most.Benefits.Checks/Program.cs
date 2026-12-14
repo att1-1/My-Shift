@@ -63,16 +63,75 @@ var scenarios = new (string Name, Action<string> Run)[]
         Equal(0, store.Remaining("spring", "full"));
         Equal(0, store.Bookings.Count);
     }),
-    ("Независимость заездов и программ", path =>
+    ("Другая дата тоже занимает лимит для себя", path =>
     {
         var store = Open(path);
         store.Reserve("spring", "first");
-        store.Reserve("spring", "second");
-        store.Reserve("autumn", "first");
+        Throws<InvalidOperationException>(() => store.Reserve("spring", "second"));
+        Throws<InvalidOperationException>(() => store.Reserve("autumn", "first"));
         Equal(0, store.Remaining("spring", "first"));
-        Equal(1, store.Remaining("spring", "second"));
-        Equal(2, store.Remaining("autumn", "first"));
-        Equal(3, Open(path).Bookings.Count);
+        Equal(2, store.Remaining("spring", "second"));
+        Equal(3, store.Remaining("autumn", "first"));
+        Equal(1, Open(path).Bookings.Count);
+    }),
+    ("Для себя и для ребенка в обоих порядках, с перезапуском", path =>
+    {
+        foreach (bool childFirst in new[] { false, true })
+        {
+            string file = path + (childFirst ? ".child" : ".adult");
+            var store = RealCatalog(file);
+            if (childFirst) store.Reserve("camp", "camp-a");
+            store.Reserve("ski", "ski-b");
+            if (!childFirst) store.Reserve("camp", "camp-a");
+            var again = RealCatalog(file);
+            Equal(2, again.Bookings.Count);
+            Throws<InvalidOperationException>(() => again.Reserve("ski", "ski-a"));
+            Throws<InvalidOperationException>(() => again.Reserve("sanatorium", "san-b"));
+            Throws<InvalidOperationException>(() => again.Reserve("camp", "camp-b"));
+            Throws<InvalidOperationException>(() => again.Reserve("sport", "sport-a"));
+            Equal(11, again.Remaining("ski", "ski-b"));
+            Equal(2, again.Remaining("camp", "camp-a"));
+            Equal(4, again.Remaining("sanatorium", "san-b"));
+            Equal(6, again.Remaining("sport", "sport-a"));
+            Equal(2, RealCatalog(file).Bookings.Count);
+        }
+    }),
+    ("Отмена освобождает только один лимит, можно поменять обе программы", path =>
+    {
+        var s = RealCatalog(path);
+        var kid = s.Reserve("camp", "camp-b");
+        var adult = s.Reserve("ski", "ski-a");
+        s.Cancel(adult.Id);
+        s = RealCatalog(path);
+        Equal(1, s.Remaining("ski", "ski-a"));
+        Equal(7, s.Remaining("camp", "camp-b"));
+        Throws<InvalidOperationException>(() => s.Reserve("sport", "sport-a"));
+        var newAdult = s.Reserve("sanatorium", "san-b");
+        s.Cancel(kid.Id);
+        s = RealCatalog(path);
+        Equal(8, s.Remaining("camp", "camp-b"));
+        Equal(3, s.Remaining("sanatorium", "san-b"));
+        Throws<InvalidOperationException>(() => s.Reserve("ski", "ski-b"));
+        var newKid = s.Reserve("sport", "sport-a");
+        var final = RealCatalog(path);
+        Equal(4, final.Bookings.Count);
+        Equal(2, final.Bookings.Count(b => b.Cancelled));
+        Equal(true, final.Bookings.Contains(newAdult) && final.Bookings.Contains(newKid));
+        Equal(5, final.Remaining("sport", "sport-a"));
+    }),
+    ("Одновременно пробуют занять две разные поездки для одного получателя", path =>
+    {
+        var first = RealCatalog(path);
+        var second = RealCatalog(path);
+        var successes = 0;
+        void TryBook(BookingStore s, string id, string date)
+        {
+            try { s.Reserve(id, date); Interlocked.Increment(ref successes); }
+            catch (InvalidOperationException) { }
+        }
+        Parallel.Invoke(() => TryBook(first, "ski", "ski-a"), () => TryBook(second, "sanatorium", "san-b"));
+        Equal(1, successes);
+        Equal(1, RealCatalog(path).Bookings.Count);
     }),
     ("Отмена, история и повторная запись", path =>
     {
@@ -209,13 +268,20 @@ finally
 }
 return failures == 0 ? 0 : 1;
 
+static BookingStore RealCatalog(string path)
+{
+    using var stream = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "programs.json"));
+    var programs = JsonSerializer.Deserialize<List<BenefitProgram>>(stream, JsonSerializerOptions.Web)!;
+    return new BookingStore(programs, path);
+}
+
 static BookingStore Open(string path)
 {
     BenefitProgram[] catalog =
     [
-        new("spring", "Весна", "", "", "", "", "", "", 0,
+        new("spring", "Весна", "", "", "", "", "", Recipient.Employee, "", 0,
             [new("first", "", 8, 1), new("second", "", 4, 2), new("full", "", 12, 0)]),
-        new("autumn", "Осень", "", "", "", "", "", "", 0,
+        new("autumn", "Осень", "", "", "", "", "", Recipient.Employee, "", 0,
             [new("first", "", 4, 3)])
     ];
     return new BookingStore(catalog, path);
