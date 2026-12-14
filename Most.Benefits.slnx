@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Most.Benefits/Most.Benefits.csproj" />
+  <Project Path="Most.Benefits.Core/Most.Benefits.Core.csproj" />
+  <Project Path="Most.Benefits.Checks/Most.Benefits.Checks.csproj" />
+</Solution>
